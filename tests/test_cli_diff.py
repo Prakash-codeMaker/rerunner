@@ -198,8 +198,8 @@ def test_cli_diff_highlights_changes_and_additions(tmp_path: Path, monkeypatch) 
 
     assert result.exit_code == 0
     rendered = output.getvalue()
-    assert "\\x1b[31m" in rendered
-    assert "\\x1b[32m" in rendered
+    assert "\x1b[31m" in rendered
+    assert "\x1b[32m" in rendered
     assert "api.example.com/v1" in rendered
     assert "api.example.com/v2" in rendered
     assert "+ Added in B" in rendered
