@@ -227,16 +227,12 @@ async def test_cli_diff_tui_renders_changed_prompts_outputs_and_token_deltas(tmp
     )
     cassette_b_obj.save()
 
-    from rerunner.cassette_ops import diff_cassettes_report
+    from rerunner.cassette_ops import diff_cassettes_report_from_objects
 
-    report = diff_cassettes_report(cassette_a, cassette_b)
-    app = CassetteDiffApp(
-        cassette_a,
-        cassette_b,
-        Cassette.load(cassette_a, verify_integrity=False),
-        Cassette.load(cassette_b, verify_integrity=False),
-        report,
-    )
+    loaded_a = Cassette.load(cassette_a, verify_integrity=False)
+    loaded_b = Cassette.load(cassette_b, verify_integrity=False)
+    report = diff_cassettes_report_from_objects(loaded_a, loaded_b)
+    app = CassetteDiffApp(cassette_a, cassette_b, loaded_a, loaded_b, report)
 
     async with app.run_test(size=(150, 48)) as pilot:
         await pilot.pause()
