@@ -141,3 +141,151 @@ def test_cli_diff_with_drift_and_fail_on_drift(tmp_path: Path) -> None:
     result_fail = runner.invoke(app, ["diff", str(cassette_a), str(cassette_b), "--fail-on-drift"])
     assert result_fail.exit_code == 1
     assert "Structural drift detected" in result_fail.output
+
+
+async def test_cli_diff_tui_renders_changed_prompts_outputs_and_token_deltas(tmp_path: Path) -> None:
+    from rerunner.diff_tui import CassetteDiffApp
+    from rerunner.models import CassetteEntry, RecordedRequest, RecordedResponse
+    from textual.widgets import DataTable, Static
+
+    cassette_a = tmp_path / "tui_a.jsonl"
+    cassette_b = tmp_path / "tui_b.jsonl"
+
+    first_request_a = RecordedRequest(
+        method="POST",
+        url="https://api.example.com/chat",
+        body='{"model":"gpt-test","messages":[{"role":"user","content":"old prompt"}]}',
+        request_key="first",
+    )
+    first_response_a = RecordedResponse(
+        status_code=200,
+        body='{"choices":[{"message":{"content":"old answer"}}],"usage":{"total_tokens":10}}',
+    )
+    second_request = RecordedRequest(
+        method="POST",
+        url="https://api.example.com/chat",
+        body='{"model":"gpt-test","messages":[{"role":"user","content":"shared prompt"}]}',
+        request_key="second",
+    )
+    second_response = RecordedResponse(
+        status_code=200,
+        body='{"choices":[{"message":{"content":"shared answer"}}],"usage":{"total_tokens":20}}',
+    )
+
+    cassette_a_obj = Cassette(cassette_a)
+    cassette_a_obj.append(
+        CassetteEntry(
+            step=1,
+            entry_type="http",
+            request=first_request_a,
+            response=first_response_a,
+        )
+    )
+    cassette_a_obj.append(
+        CassetteEntry(
+            step=2,
+            entry_type="http",
+            request=second_request,
+            response=second_response,
+        )
+    )
+    cassette_a_obj.save()
+
+    cassette_b_obj = Cassette(cassette_b)
+    cassette_b_obj.append(
+        CassetteEntry(
+            step=1,
+            entry_type="http",
+            request=RecordedRequest(
+                method="POST",
+                url="https://api.example.com/chat",
+                body='{"model":"gpt-test","messages":[{"role":"user","content":"new prompt"}]}',
+                request_key="first",
+            ),
+            response=RecordedResponse(
+                status_code=200,
+                body='{"choices":[{"message":{"content":"new answer"}}],"usage":{"total_tokens":15}}',
+            ),
+        )
+    )
+    cassette_b_obj.append(
+        CassetteEntry(
+            step=2,
+            entry_type="http",
+            request=second_request,
+            response=second_response,
+        )
+    )
+    cassette_b_obj.append(
+        CassetteEntry(
+            step=3,
+            entry_type="tool",
+            side_effect_name="search",
+            side_effect_args=["extra"],
+            side_effect_result={"found": True},
+        )
+    )
+    cassette_b_obj.save()
+
+    from rerunner.cassette_ops import diff_cassettes_report
+
+    report = diff_cassettes_report(cassette_a, cassette_b)
+    app = CassetteDiffApp(
+        cassette_a,
+        cassette_b,
+        Cassette.load(cassette_a, verify_integrity=False),
+        Cassette.load(cassette_b, verify_integrity=False),
+        report,
+    )
+
+    async with app.run_test(size=(150, 48)) as pilot:
+        await pilot.pause()
+        table = app.query_one("#steps", DataTable)
+        assert table.row_count == 3
+        assert "old prompt" in str(app.query_one("#a-prompt", Static).render())
+        assert "new prompt" in str(app.query_one("#b-prompt", Static).render())
+        assert "old answer" in str(app.query_one("#a-output", Static).render())
+        assert "new answer" in str(app.query_one("#b-output", Static).render())
+        assert "TOKEN" in str(app.query_one("#summary", Static).render())
+
+        table.focus()
+        table.move_cursor(row=1, column=0)
+        await pilot.pause()
+        assert "shared prompt" in str(app.query_one("#a-prompt", Static).render())
+        assert "shared answer" in str(app.query_one("#b-output", Static).render())
+
+
+def test_cli_diff_tui_keeps_fail_on_drift_exit_behavior(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from rerunner import diff_tui
+    from rerunner.models import CassetteEntry, RecordedRequest, RecordedResponse
+
+    cassette_a = tmp_path / "tui_cli_a.jsonl"
+    cassette_b = tmp_path / "tui_cli_b.jsonl"
+    for path, body in (
+        (cassette_a, '{"choices":[],"usage":{"total_tokens":5}}'),
+        (cassette_b, '{"choices":[],"usage":{"total_tokens":8}}'),
+    ):
+        cassette = Cassette(path)
+        cassette.append(
+            CassetteEntry(
+                step=1,
+                entry_type="http",
+                request=RecordedRequest(
+                    method="POST",
+                    url="https://api.example.com/chat",
+                    request_key="cli",
+                ),
+                response=RecordedResponse(status_code=200, body=body),
+            )
+        )
+        cassette.save()
+
+    monkeypatch.setattr(diff_tui, "run_diff_tui", lambda _a, _b: True)
+    result = runner.invoke(
+        app,
+        ["diff", str(cassette_a), str(cassette_b), "--tui", "--fail-on-drift"],
+    )
+    assert result.exit_code == 1
+    assert "Structural drift detected" in result.output
