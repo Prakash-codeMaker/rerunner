@@ -254,13 +254,37 @@ def verify(
 def diff(
     cassette_a: Path = typer.Argument(..., help="First cassette file"),
     cassette_b: Path = typer.Argument(..., help="Second cassette file"),
+    tui: bool = typer.Option(
+        False,
+        "--tui",
+        help="Open the interactive side-by-side viewer (install rerunner[tui]).",
+    ),
     fail_on_drift: bool = typer.Option(
         False,
         "--fail-on-drift",
         help="Exit with code 1 if structural drift is detected between the cassettes.",
     ),
 ) -> None:
-    """Compare two cassettes step-by-step and highlight drift in calls, prompts, and tokens."""
+    """Compare two cassettes and optionally inspect prompts and outputs in an interactive TUI."""
+    if tui:
+        try:
+            from rerunner.diff_tui import run_diff_tui
+        except ImportError as exc:
+            console.print(
+                "[bold red]The interactive diff viewer requires Textual.[/] "
+                "Install it with [cyan]pip install 'rerunner[tui]'[/]."
+            )
+            raise typer.Exit(code=1) from exc
+        try:
+            has_drift = run_diff_tui(cassette_a, cassette_b)
+        except Exception as exc:
+            console.print(f"[bold red]Error opening interactive cassette diff:[/] {exc}")
+            raise typer.Exit(code=1) from exc
+        if has_drift and fail_on_drift:
+            console.print("[bold red]❌ Structural drift detected between cassettes![/]")
+            raise typer.Exit(code=1)
+        return
+
     try:
         report = diff_cassettes_report(cassette_a, cassette_b)
     except Exception as exc:
