@@ -52,11 +52,14 @@ class _AsyncReplayByteStream(httpx.AsyncByteStream):
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         for index, chunk in enumerate(self.chunks):
-            if index > 0:
-                if self.chunk_delay_seconds > 0:
-                    await asyncio.sleep(self.chunk_delay_seconds)
-                elif index < len(self.chunk_delays_ms) and self.chunk_delays_ms[index] > 0:
+            if index == 0:
+                # The first recorded interval is time-to-first-token (TTFT).
+                if index < len(self.chunk_delays_ms) and self.chunk_delays_ms[index] > 0:
                     await asyncio.sleep(self.chunk_delays_ms[index] / 1000.0)
+            elif self.chunk_delay_seconds > 0:
+                await asyncio.sleep(self.chunk_delay_seconds)
+            elif index < len(self.chunk_delays_ms) and self.chunk_delays_ms[index] > 0:
+                await asyncio.sleep(self.chunk_delays_ms[index] / 1000.0)
             yield chunk
 
 
