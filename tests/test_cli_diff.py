@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+import io
 from typer.testing import CliRunner
+from rich.console import Console
+
+import rerunner.cli as cli_module
 
 from rerunner import Cassette
 from rerunner.cli import app
@@ -141,3 +146,60 @@ def test_cli_diff_with_drift_and_fail_on_drift(tmp_path: Path) -> None:
     result_fail = runner.invoke(app, ["diff", str(cassette_a), str(cassette_b), "--fail-on-drift"])
     assert result_fail.exit_code == 1
     assert "Structural drift detected" in result_fail.output
+
+
+def test_cli_diff_highlights_changes_and_additions(tmp_path: Path, monkeypatch) -> None:
+    cassette_a = tmp_path / "before.jsonl"
+    cassette_b = tmp_path / "after.jsonl"
+
+    before = Cassette(cassette_a)
+    before.append(
+        CassetteEntry(
+            step=1,
+            entry_type="http",
+            request=RecordedRequest(
+                method="GET", url="https://api.example.com/v1", request_key="before"
+            ),
+            response=RecordedResponse(status_code=200, body='{"usage":{"total_tokens":10}}'),
+        )
+    )
+    before.save()
+
+    after = Cassette(cassette_b)
+    after.append(
+        CassetteEntry(
+            step=1,
+            entry_type="http",
+            request=RecordedRequest(
+                method="GET", url="https://api.example.com/v2", request_key="after"
+            ),
+            response=RecordedResponse(status_code=201, body='{"usage":{"total_tokens":12}}'),
+        )
+    )
+    after.append(
+        CassetteEntry(
+            step=2,
+            entry_type="http",
+            request=RecordedRequest(
+                method="GET", url="https://api.example.com/v3", request_key="added"
+            ),
+            response=RecordedResponse(status_code=200, body='{"usage":{"total_tokens":5}}'),
+        )
+    )
+    after.save()
+
+    output = io.StringIO()
+    monkeypatch.setattr(
+        cli_module,
+        "console",
+        Console(file=output, force_terminal=True, color_system="standard", width=200),
+    )
+    result = runner.invoke(app, ["diff", str(cassette_a), str(cassette_b)])
+
+    assert result.exit_code == 0
+    rendered = output.getvalue()
+    assert "\\x1b[31m" in rendered
+    assert "\\x1b[32m" in rendered
+    assert "api.example.com/v1" in rendered
+    assert "api.example.com/v2" in rendered
+    assert "+ Added in B" in rendered

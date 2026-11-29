@@ -11,6 +11,7 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 from rerunner.cassette import Cassette
 from rerunner.cassette_ops import (
     diff_cassettes_report,
@@ -250,6 +251,25 @@ def verify(
     console.print("[bold green]✔ Cassette verified successfully! Ready for Git commit.[/]")
 
 
+def _diff_cell(
+    target: str | None,
+    status: str | None,
+    *,
+    target_style: str | None = None,
+    status_style: str | None = None,
+) -> Text:
+    """Build a diff cell without interpreting cassette values as Rich markup."""
+    cell = Text(target if target else "<Missing>")
+    if target and target_style:
+        cell.stylize(target_style)
+    if status is not None:
+        status_start = len(cell)
+        cell.append(f" [{status}]")
+        if status_style:
+            cell.stylize(status_style, status_start, len(cell))
+    return cell
+
+
 @app.command()
 def diff(
     cassette_a: Path = typer.Argument(..., help="First cassette file"),
@@ -270,20 +290,33 @@ def diff(
     table = Table(title="Cassette Comparison Diff", show_header=True, header_style="bold cyan")
     table.add_column("Step", width=6)
     table.add_column("Type", width=8)
-    table.add_column(f"{cassette_a.name}", style="yellow")
-    table.add_column(f"{cassette_b.name}", style="green")
+    table.add_column(f"{cassette_a.name} (old)")
+    table.add_column(f"{cassette_b.name} (new)")
     table.add_column("Drift Status", width=18)
 
     for step in report["steps"]:
-        target1 = (
-            f"{step['a_target']} [{step['a_status']}]" if step["a_target"] else "[red]<Missing>[/]"
+        target_changed = step["a_target"] != step["b_target"]
+        status_changed = step["a_status"] != step["b_status"]
+        target1 = _diff_cell(
+            step["a_target"],
+            step["a_status"],
+            target_style="red" if target_changed and step["a_target"] else None,
+            status_style="red" if status_changed and step["a_status"] is not None else None,
         )
-        target2 = (
-            f"{step['b_target']} [{step['b_status']}]" if step["b_target"] else "[red]<Missing>[/]"
+        target2 = _diff_cell(
+            step["b_target"],
+            step["b_status"],
+            target_style="green" if target_changed and step["b_target"] else None,
+            status_style="green" if status_changed and step["b_status"] is not None else None,
         )
-        drift_badge = (
-            f"[red]{', '.join(step['reasons'])}[/]" if step["drift"] else "[green]MATCH[/]"
-        )
+        if not step["drift"]:
+            drift_badge = Text("MATCH", style="green")
+        elif step["reasons"] == ["Added in B"]:
+            drift_badge = Text("+ Added in B", style="green")
+        elif step["reasons"] == ["Removed from B"]:
+            drift_badge = Text("- Removed from B", style="red")
+        else:
+            drift_badge = Text(", ".join(step["reasons"]), style="red")
         table.add_row(str(step["index"]), step["type"], target1, target2, drift_badge)
 
     console.print(table)
