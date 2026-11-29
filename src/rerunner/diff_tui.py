@@ -163,7 +163,8 @@ def _extract_output(body: str) -> str:
 def _entry_tokens(entry: CassetteEntry | None) -> int | None:
     if entry is None or entry.response is None:
         return None
-    return extract_tokens_from_body(entry.response.body)
+    body = entry.response.body or "\\n".join(entry.response.chunks)
+    return extract_tokens_from_body(body)
 
 
 def _format_tokens(value: int | None) -> str:
@@ -403,7 +404,8 @@ class CassetteDiffApp(App[None]):
         if entry.entry_type == "http":
             if entry.response is None:
                 return "(HTTP response missing)"
-            return _extract_output(entry.response.body)
+            body = entry.response.body or "\\n".join(entry.response.chunks)
+            return _extract_output(body)
         if entry.side_effect_exception:
             return f"Exception:\n{entry.side_effect_exception}"
         return _json_preview(entry.side_effect_result)
