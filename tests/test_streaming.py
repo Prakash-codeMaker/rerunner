@@ -8,6 +8,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+import rerunner.async_transport as async_transport_module
+import rerunner.transport as sync_transport_module
 from rerunner.async_transport import AsyncCassetteTransport
 from rerunner.cassette import Cassette
 from rerunner.transport import CassetteTransport
@@ -384,3 +386,77 @@ async def test_async_stream_redacts_value_split_across_chunks(tmp_path: Path) ->
         assert [chunk async for chunk in response.aiter_raw()] == REDACTED_SPLIT_SSE_CHUNKS
 
     assert network_call_count == 1
+
+def test_sync_replay_includes_recorded_time_to_first_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recorded replay timing includes the first chunk's TTFT interval."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(sync_transport_module.time, "sleep", sleeps.append)
+
+    stream = sync_transport_module._ReplayByteStream(
+        [b"first", b"second", b"third"],
+        chunk_delays_ms=[15.0, 25.0, 35.0],
+    )
+
+    assert list(stream) == [b"first", b"second", b"third"]
+    assert sleeps == pytest.approx([0.015, 0.025, 0.035])
+
+
+@pytest.mark.asyncio
+async def test_async_replay_includes_recorded_time_to_first_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Async recorded replay includes TTFT and each subsequent chunk interval."""
+    sleeps: list[float] = []
+
+    async def record_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(async_transport_module.asyncio, "sleep", record_sleep)
+
+    stream = async_transport_module._AsyncReplayByteStream(
+        [b"first", b"second", b"third"],
+        chunk_delays_ms=[15.0, 25.0, 35.0],
+    )
+
+    assert [chunk async for chunk in stream] == [b"first", b"second", b"third"]
+    assert sleeps == pytest.approx([0.015, 0.025, 0.035])
+
+
+def test_sync_replay_fixed_delay_still_applies_between_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fixed-delay override affects inter-chunk gaps, not the recorded TTFT."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(sync_transport_module.time, "sleep", sleeps.append)
+
+    stream = sync_transport_module._ReplayByteStream(
+        [b"first", b"second", b"third"],
+        chunk_delay_ms=10,
+        chunk_delays_ms=[15.0, 25.0, 35.0],
+    )
+
+    assert list(stream) == [b"first", b"second", b"third"]
+    assert sleeps == pytest.approx([0.015, 0.01, 0.01])
+
+
+@pytest.mark.asyncio
+async def test_async_replay_fixed_delay_still_applies_between_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Async fixed-delay override preserves recorded TTFT and replaces later gaps."""
+    sleeps: list[float] = []
+
+    async def record_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(async_transport_module.asyncio, "sleep", record_sleep)
+
+    stream = async_transport_module._AsyncReplayByteStream(
+        [b"first", b"second", b"third"],
+        chunk_delay_ms=10,
+        chunk_delays_ms=[15.0, 25.0, 35.0],
+    )
+
+    assert [chunk async for chunk in stream] == [b"first", b"second", b"third"]
+    assert sleeps == pytest.approx([0.015, 0.01, 0.01])
+
