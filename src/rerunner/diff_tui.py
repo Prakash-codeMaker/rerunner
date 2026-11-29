@@ -13,7 +13,7 @@ from textual.widgets import DataTable, Footer, Header, Static
 
 from rerunner.cassette import Cassette
 from rerunner.cassette_ops import (
-    diff_cassettes_report,
+    diff_cassettes_report_from_objects,
     extract_model_from_bodies,
     extract_tokens_from_body,
 )
@@ -345,7 +345,7 @@ class CassetteDiffApp(App[None]):
         output_a = self._output_for(entry_a)
         output_b = self._output_for(entry_b)
 
-        prompt_changed = prompt_a != prompt_b
+        prompt_changed = self._prompt_signature(entry_a) != self._prompt_signature(entry_b)
         output_changed = output_a != output_b
         drift_label = ", ".join(step.get("reasons", [])) if step.get("drift") else "MATCH"
 
@@ -369,6 +369,19 @@ class CassetteDiffApp(App[None]):
         )
         self.query_one("#b-output", Static).update(
             _detail_text("MODEL OUTPUT / RESULT", output_b, changed=output_changed, side="b")
+        )
+
+    @staticmethod
+    def _prompt_signature(entry: CassetteEntry | None) -> str | None:
+        if entry is None:
+            return None
+        if entry.entry_type == "http" and entry.request is not None:
+            return entry.request.body
+        return json.dumps(
+            {"args": entry.side_effect_args, "kwargs": entry.side_effect_kwargs},
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
         )
 
     @staticmethod
@@ -421,9 +434,9 @@ class CassetteDiffApp(App[None]):
 
 def run_diff_tui(cassette_a_path: Path | str, cassette_b_path: Path | str) -> bool:
     """Launch the interactive viewer and return whether the cassettes contain drift."""
-    report = diff_cassettes_report(cassette_a_path, cassette_b_path)
     cassette_a = Cassette.load(cassette_a_path, verify_integrity=False)
     cassette_b = Cassette.load(cassette_b_path, verify_integrity=False)
+    report = diff_cassettes_report_from_objects(cassette_a, cassette_b)
     CassetteDiffApp(
         cassette_a_path,
         cassette_b_path,
