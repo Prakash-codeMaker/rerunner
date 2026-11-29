@@ -482,7 +482,10 @@ rerunner inspect session.jsonl
 # Compare prompt and response divergences between two cassettes with drift detection
 rerunner diff session_v1.jsonl session_v2.jsonl --fail-on-drift
 
-# Open a navigable, side-by-side prompt/output diff (install pip install "rerunner[tui]")
+# Optional: install the Textual extra once to enable the interactive viewer
+pip install "rerunner[tui]"
+
+# Open a navigable, side-by-side prompt/output diff
 rerunner diff session_v1.jsonl session_v2.jsonl --tui
 
 # Verify cryptographic SHA-256 and HMAC-SHA256 integrity chains
