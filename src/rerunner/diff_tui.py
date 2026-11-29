@@ -237,7 +237,7 @@ class CassetteDiffApp(App[None]):
         min-height: 2;
         padding: 1 0;
         color: $text-muted;
-        border-bottom: solid $surface-light;
+        border-bottom: solid $surface;
     }
     .detail-value {
         height: auto;
@@ -310,11 +310,11 @@ class CassetteDiffApp(App[None]):
             entry_b = self.cassette_b.entries[index] if index < len(self.cassette_b.entries) else None
             tokens_a = _entry_tokens(entry_a)
             tokens_b = _entry_tokens(entry_b)
-            delta = (
-                _format_tokens(tokens_b - tokens_a)
-                if tokens_a is not None and tokens_b is not None
-                else "—"
-            )
+            if tokens_a is not None and tokens_b is not None:
+                delta_value = tokens_b - tokens_a
+                delta = f"+{delta_value:,}" if delta_value > 0 else f"{delta_value:,}"
+            else:
+                delta = "—"
             drift = ", ".join(step.get("reasons", [])) if step.get("drift") else "MATCH"
             table.add_row(
                 str(step.get("index", index + 1)),
@@ -388,7 +388,9 @@ class CassetteDiffApp(App[None]):
     def _prompt_for(entry: CassetteEntry | None) -> str:
         if entry is None:
             return "(no matching step in this cassette)"
-        if entry.entry_type == "http" and entry.request is not None:
+        if entry.entry_type == "http":
+            if entry.request is None:
+                return "(HTTP request missing)"
             return _extract_prompt(entry.request.body)
         args = _json_preview(entry.side_effect_args or [])
         kwargs = _json_preview(entry.side_effect_kwargs or {})
@@ -398,7 +400,9 @@ class CassetteDiffApp(App[None]):
     def _output_for(entry: CassetteEntry | None) -> str:
         if entry is None:
             return "(no matching step in this cassette)"
-        if entry.entry_type == "http" and entry.response is not None:
+        if entry.entry_type == "http":
+            if entry.response is None:
+                return "(HTTP response missing)"
             return _extract_output(entry.response.body)
         if entry.side_effect_exception:
             return f"Exception:\n{entry.side_effect_exception}"
@@ -410,17 +414,20 @@ class CassetteDiffApp(App[None]):
         if entry is None:
             text.append(f"{side}: step missing", style="bold red")
             return text
-        if entry.entry_type == "http" and entry.request is not None:
+        if entry.entry_type == "http":
+            request = entry.request
+            response = entry.response
             model = extract_model_from_bodies(
-                entry.request.body,
-                entry.response.body if entry.response is not None else "",
+                request.body if request is not None else "",
+                response.body if response is not None else "",
             )
-            status = (
-                str(entry.response.status_code)
-                if entry.response is not None
-                else "no response"
+            status = str(response.status_code) if response is not None else "no response"
+            target = (
+                f"{request.method} {request.url}"
+                if request is not None
+                else "HTTP request unavailable"
             )
-            text.append(f"{entry.request.method} {entry.request.url}\n", style="bold")
+            text.append(f"{target}\n", style="bold")
             text.append(f"HTTP {status} · ", style="cyan")
             text.append(f"model {model or 'unknown'} · ", style="cyan")
             text.append(f"{drift}")
